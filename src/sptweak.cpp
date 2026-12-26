@@ -13,6 +13,7 @@
 #include <shlwapi.h>
 #include <wincrypt.h>
 #include <shellapi.h>
+#include <urlmon.h>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -29,6 +30,8 @@ static int g_osdOpacity = 96;
 static std::string g_osdCorner = "tr";
 static const UINT WM_APP_HOTKEYS = WM_APP + 2;
 static std::string g_keys[4];
+static HMODULE g_module = nullptr;
+static std::string g_latest;   // тег последнего релиза на GitHub
 static volatile int g_keysFailed = 0;
 static volatile bool g_gaming = false;
 static bool g_gameOn = false, g_gameHideOsd = true, g_lowered = false;
@@ -543,6 +546,49 @@ static void DiscordUpdate(const std::string& body) {
     else DiscordClose();
 }
 
+// ---------- Обновления ----------
+// Адрес зашит в DLL: запрос из браузера не может подменить источник
+static const char* RELEASE_API = "https://api.github.com/repos/gycodd/sptweak/releases/latest";
+
+static DWORD WINAPI UpdateCheckThread(LPVOID) {
+    while (true) {
+        IStream* s = nullptr;
+        if (SUCCEEDED(URLOpenBlockingStreamA(nullptr, RELEASE_API, &s, 0, nullptr)) && s) {
+            std::string json;
+            char buf[4096];
+            ULONG n = 0;
+            while (json.size() < 200000 && SUCCEEDED(s->Read(buf, sizeof(buf), &n)) && n) json.append(buf, n);
+            s->Release();
+            std::string tag = GetJsonString(json, "tag_name");
+            if (!tag.empty()) {
+                EnterCriticalSection(&g_osdCs);
+                g_latest = tag;
+                LeaveCriticalSection(&g_osdCs);
+            }
+        }
+        Sleep(6 * 60 * 60 * 1000);
+    }
+    return 0;
+}
+
+static bool StartUpdater() {
+    char path[MAX_PATH] = {};
+    if (!GetModuleFileNameA(g_module, path, MAX_PATH)) return false;
+    std::string root = path;                          // ...\bin\sptweak.dll
+    for (int i = 0; i < 2; ++i) root = root.substr(0, root.find_last_of('\\'));
+    std::string cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File \"" + root + "\\scripts\\update.ps1\"";
+    std::vector<char> line(cmd.begin(), cmd.end());
+    line.push_back(0);
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessA(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi))
+        return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
 static DWORD WINAPI HttpThread(LPVOID) {
     char logbuf[160];
     sprintf_s(logbuf, "HttpThread started in PID %lu", GetCurrentProcessId());
@@ -584,6 +630,9 @@ static DWORD WINAPI HttpThread(LPVOID) {
 
         sprintf_s(logbuf, "HTTP server listening on 127.0.0.1:28766 (PID %lu)", GetCurrentProcessId());
         Log(logbuf);
+
+        static bool checking = false;
+        if (!checking) { checking = true; CreateThread(nullptr, 0, UpdateCheckThread, nullptr, 0, nullptr); }
 
         bool serverAlive = true;
         while (serverAlive) {
@@ -698,6 +747,17 @@ static DWORD WINAPI HttpThread(LPVOID) {
                 "Access-Control-Allow-Headers: Content-Type\r\n"
                 "Content-Length: 2\r\n\r\nOK";
             std::string out = resp;
+            if (req.find("POST /version") == 0) {
+                EnterCriticalSection(&g_osdCs);
+                std::string tag = g_latest;
+                LeaveCriticalSection(&g_osdCs);
+                out = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: " +
+                      std::to_string(tag.size()) + "\r\n\r\n" + tag;
+            }
+            // запускать обновление может только интерфейс Spotify, не посторонний сайт
+            if (req.find("POST /update") == 0 &&
+                req.substr(0, headerEnd + 2).find("Origin: https://xpui.app.spotify.com\r\n") != std::string::npos)
+                StartUpdater();
             if (req.find("POST /game") == 0 && g_gaming) out.replace(out.size() - 2, 2, "G1");
             if (req.find("POST /hotkeys") == 0) {
                 out[out.size() - 2] = 'H';
@@ -717,6 +777,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
         InitializeCriticalSection(&g_osdCs);
+        g_module = hModule;
         char buf[64];
         sprintf_s(buf, "sptweak.dll loaded (PID %lu)", GetCurrentProcessId());
         Log(buf);

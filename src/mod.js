@@ -42,6 +42,7 @@
     osdOpacity: '96',
     discord: false,
     eco: false,
+    noShade: false,
     game: false,
     gameOsd: true,
     gamePrio: true,
@@ -108,12 +109,32 @@
   let lastArtSrc = '';
   let accentBusy = false;
 
-  // ---------- Сетевая блокировка рекламы ----------
+  // ---------- Сетевая блокировка рекламы (расширенный список) ----------
   const AD_RX = [
-    /adeventtracker\.spotify\.com/i, /ads-fa\.spotify\.com/i, /pixel\.spotify\.com/i,
-    /analytics\.spotify\.com/i, /doubleclick\.net/i, /googlesyndication\.com/i,
-    /googleadservices\.com/i, /pubads\.g\.doubleclick/i, /\/ad-logic/i,
-    /\/ads\//i, /\/billboard/i, /\/sponsored/i
+    /adeventtracker\.spotify\.com/i,
+    /ads-fa\.spotify\.com/i,
+    /ads-akp\.spotify\.com/i,
+    /ads\.spotify\.com/i,
+    /audio-ak-ad\.spotify\.com/i,
+    /pixel\.spotify\.com/i,
+    /analytics\.spotify\.com/i,
+    /doubleclick\.net/i,
+    /googlesyndication\.com/i,
+    /googleadservices\.com/i,
+    /googletagservices\.com/i,
+    /pubads\.g\.doubleclick/i,
+    /pubmatic\.com/i,
+    /serving-sys\.com/i,
+    /moatads\.com/i,
+    /scorecardresearch\.com/i,
+    /adnxs\.com/i,
+    /qualtrics\.com/i,
+    /\/ad-logic/i,
+    /\/ads\//i,
+    /\/billboard/i,
+    /\/sponsored/i,
+    /\/ad-audio/i,
+    /\/advertisement/i
   ];
   const isAdUrl = u => !!u && AD_RX.some(r => r.test(String(u)));
 
@@ -136,6 +157,13 @@
       if (this._sptAd) { this.abort(); return; }
       return os.apply(this, arguments);
     };
+    const ob = navigator.sendBeacon && navigator.sendBeacon.bind(navigator);
+    if (ob) {
+      navigator.sendBeacon = function (url) {
+        if (isAdUrl(url)) return true;
+        return ob.apply(navigator, arguments);
+      };
+    }
   }
 
   const style = document.head.appendChild(document.createElement('style'));
@@ -161,8 +189,17 @@
   }
   let appliedBg = '';
 
+  // Расширенный детектор рекламы (Encore 1.3.x + старые селекторы)
   const isAd = () => !!document.querySelector(
-    '[data-testid="context-item-info-ad-subtitle"], [data-testid="ad-link"], [data-testid="ad-player"], [aria-label*="Реклама" i], [aria-label*="Advertisement" i]'
+    '[data-testid="context-item-info-ad-subtitle"], ' +
+    '[data-testid="ad-link"], ' +
+    '[data-testid="ad-player"], ' +
+    '[data-testid="now-playing-ad"], ' +
+    '[data-testid$="-ad"], ' +
+    '[data-testid^="ad-"], ' +
+    '[data-testid*="-ad-"], ' +
+    '[aria-label*="Реклама" i], ' +
+    '[aria-label*="Advertisement" i]'
   );
 
   // ---------- Адаптивный цвет ----------
@@ -424,7 +461,6 @@
 
     if (!companionAvailable) await checkCompanion();
 
-    // Важно: без Content-Type application/json, чтобы не было CORS preflight
     try {
       await fetch(`${COMPANION}/osd`, {
         method: 'POST',
@@ -607,7 +643,8 @@
         [data-sptweak-bg="side"]::before, [data-sptweak-bg="side"]::after { background-color: transparent !important; background-image: none !important; opacity: 0 !important; }
         [data-sptweak-bg="player"] { background-color: rgba(0, 0, 0, 0.62) !important; background-image: none !important; }
         [data-sptweak-bg="player"]::before, [data-sptweak-bg="player"]::after { background-color: transparent !important; background-image: none !important; opacity: 0 !important; }
-        [data-sptweak-bg="header"] { background-color: transparent !important; background-image: linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.42) 100%) !important; }
+        [data-sptweak-bg="header"] { background-color: transparent !important; background-image: ${cfg.noShade ? 'none' : 'linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.42) 100%)'} !important; }
+        ${cfg.noShade ? '[data-sptweak-bg="header"] h1, [data-sptweak-bg="header"] span, [data-sptweak-bg="header"] a { text-shadow: 0 1px 8px rgba(0,0,0,0.6); }' : ''}
         [data-sptweak-bg="header"]::before, [data-sptweak-bg="header"]::after { background-color: transparent !important; background-image: none !important; opacity: 0 !important; }
       `;
     } else {
@@ -642,32 +679,6 @@
         [data-testid="tracklist-row"] [data-testid="cover-art-image"] {
           width: 32px !important;
           height: 32px !important;
-        }
-        [data-testid="tracklist-row"] > div:first-child,
-        [data-testid="tracklist-row"] [role="gridcell"]:first-child,
-        [data-testid="tracklist-row"] [data-testid="tracklist-row-index"] {
-          height: 20px !important;
-          min-height: 20px !important;
-          width: 24px !important;
-          min-width: 24px !important;
-          padding: 0 !important;
-          margin-right: 4px !important;
-          display: flex !important;
-          align-items: center !important;
-          justify-content: center !important;
-          transform: translateY(-3px) scale(0.8) !important;
-          transform-origin: center !important;
-        }
-        [data-testid="tracklist-row"] > div:first-child svg,
-        [data-testid="tracklist-row"] [role="gridcell"]:first-child svg,
-        [data-testid="tracklist-row"] [data-testid="tracklist-row-index"] svg,
-        [data-testid="tracklist-row"] > div:first-child > div,
-        [data-testid="tracklist-row"] [role="gridcell"]:first-child > div {
-          width: 16px !important;
-          height: 16px !important;
-          max-width: 16px !important;
-          max-height: 16px !important;
-          margin: 0 !important;
         }
       `;
     }
@@ -707,15 +718,21 @@
 
     if (css !== lastCss) { lastCss = css; style.textContent = css; }
 
+    // Улучшенное глушение и автоскип рекламы (повторные попытки, пока кнопка активна)
     if (cfg.muteAds && ad) {
       document.querySelectorAll('audio, video').forEach(m => { try { m.muted = true; m.volume = 0; } catch {} });
       const skip = document.querySelector('[data-testid="control-button-skip-forward"], [data-testid="control-button-next"]');
-      if (skip && !skip.dataset.sptSkipped) {
-        skip.dataset.sptSkipped = '1';
-        setTimeout(() => { try { skip.click(); } catch {} }, 300);
+      if (skip) {
+        const off = skip.disabled || skip.getAttribute('aria-disabled') === 'true';
+        if (!off) {
+          const last = +skip.dataset.sptLastClick || 0;
+          if (Date.now() - last > 1500) {
+            skip.dataset.sptLastClick = String(Date.now());
+            try { skip.click(); } catch {}
+          }
+        }
       }
     } else {
-      document.querySelectorAll('[data-spt-skipped]').forEach(el => delete el.dataset.sptSkipped);
       document.querySelectorAll('audio, video').forEach(m => { try { if (m.muted) { m.muted = false; m.volume = 1; } } catch {} });
     }
 
@@ -913,6 +930,7 @@
     else { dynamicAccent = cfg.accent; }
   });
   field(look, 'Цвет фона', 'color', 'bg');
+  field(look, 'Убрать затемнение шапки', 'checkbox', 'noShade');
   field(look, 'Шрифт', 'text', 'font');
 
   const animCard = el('div', 'st-card');
@@ -1310,7 +1328,7 @@
     move(section('Реклама и уведомления'), ['muteAds', 'osd']);
     const perf = section('Производительность');
     move(perf, ['eco']);
-    const ecoAnim = field(perf, '↳ Без анимаций', 'checkbox', 'ecoAnim', () => setTimeout(applyCalm, 0));
+    const ecoAnim = field(perf, 'Без анимаций', 'checkbox', 'ecoAnim', () => setTimeout(applyCalm, 0));
     move(perf, ['trimMemory']);
     const trimRow = el('label', 'st-row');
     const every = el('select');
@@ -1321,16 +1339,53 @@
     });
     every.value = cfg.trimEvery;
     every.onchange = () => { cfg.trimEvery = every.value; save(); };
-    trimRow.append('↳ Как часто', every);
+    trimRow.append('Как часто', every);
     perf.append(trimRow);
 
     const game = section('Игровой режим');
     move(game, ['game']);
     const subs = [
-      field(game, '↳ Не показывать OSD', 'checkbox', 'gameOsd', () => setTimeout(pollGame, 0)),
-      field(game, '↳ Понижать приоритет', 'checkbox', 'gamePrio', () => setTimeout(pollGame, 0)),
-      field(game, '↳ Отключать анимации', 'checkbox', 'gameAnim', () => setTimeout(pollGame, 0))
+      field(game, 'Не показывать OSD', 'checkbox', 'gameOsd', () => setTimeout(pollGame, 0)),
+      field(game, 'Понижать приоритет', 'checkbox', 'gamePrio', () => setTimeout(pollGame, 0)),
+      field(game, 'Отключать анимации', 'checkbox', 'gameAnim', () => setTimeout(pollGame, 0))
     ];
+    // поднастройки спрятаны и плавно выезжают по нажатию на название функции
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = '#sptweak .st-fold{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows .3s ease,visibility .3s}' +
+      '#sptweak .st-fold.open{grid-template-rows:1fr;visibility:visible}' +
+      '#sptweak .st-fold>div{overflow:hidden;min-height:0;background:rgba(0,0,0,.22)}' +
+      '#sptweak .st-fold .st-row{padding-left:24px;border-top:1px solid rgba(255,255,255,.06)}' +
+      // подсветка и «палец» только там, где есть что раскрывать
+      '#sptweak .st-row{cursor:default}#sptweak .st-row:hover{background:transparent}' +
+      '#sptweak .st-row.st-has{cursor:pointer}#sptweak .st-row.st-has:hover{background:rgba(255,255,255,.08)}' +
+      '#sptweak .st-more{margin-left:8px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.1);color:#cfcfcf;font-size:11px;white-space:nowrap}' +
+      '#sptweak .st-has.open .st-more{background:var(--st-accent);color:#fff}';
+    const fold = (key, rows) => {
+      const parent = rowOf(key);
+      if (!parent) return;
+      const box = el('div', 'st-fold');
+      const inner = el('div');
+      inner.append(...rows);
+      box.append(inner);
+      parent.after(box);
+      parent.classList.add('st-has');
+      const name = el('span');
+      const more = el('span', 'st-more', '⚙ настроить');
+      name.append(parent.firstChild, more);
+      parent.prepend(name);
+      parent.addEventListener('click', e => {
+        // сам переключатель по-прежнему включает и выключает функцию
+        if (e.target.tagName === 'INPUT') return;
+        e.preventDefault();
+        const open = box.classList.toggle('open');
+        parent.classList.toggle('open', open);
+        more.textContent = open ? '⚙ скрыть' : '⚙ настроить';
+      });
+    };
+    fold('eco', [ecoAnim.closest('.st-row')]);
+    fold('trimMemory', [trimRow]);
+    fold('game', subs.map(i => i.closest('.st-row')));
+
     // неактивные поднастройки приглушаются
     const dim = (input, on) => { input.closest('.st-row').style.opacity = on ? '' : '.4'; input.disabled = !on; };
     const sync = () => {
@@ -1477,6 +1532,49 @@
   }
   applyCalm();
   setInterval(pollGame, 5000);
+
+  // ---------- Обновления ----------
+  const VERSION = '1.1';
+  const newer = (a, b) => a.replace(/^v/i, '').localeCompare(b, undefined, { numeric: true }) > 0;
+  let banner = null;
+
+  function showUpdate(tag) {
+    banner = el('div');
+    banner.style.cssText = 'position:fixed;top:72px;left:50%;transform:translateX(-50%);z-index:100000;display:flex;align-items:center;gap:12px;padding:10px 12px 10px 18px;border-radius:14px;background:#1c1c1f;color:#fff;border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 30px rgba(0,0,0,.5);font-size:14px;white-space:nowrap';
+    const text = el('span', '', 'Доступно обновление sptweak ' + tag);
+    const btn = (label, color) => {
+      const b = el('button', '', label);
+      b.style.cssText = 'border:0;border-radius:999px;padding:7px 14px;cursor:pointer;color:#fff;background:' + color;
+      return b;
+    };
+    const get = btn('Скачать', '#1f8f47');
+    const later = btn('Позже', 'rgba(255,255,255,.12)');
+    get.onclick = async () => {
+      text.textContent = 'Обновляю, Spotify перезапустится…';
+      get.remove();
+      later.textContent = 'Закрыть';
+      try { await fetch(COMPANION + '/update', { method: 'POST' }); }
+      catch { text.textContent = 'Не удалось запустить обновление'; }
+    };
+    later.onclick = () => {
+      // напомнить через сутки
+      try { localStorage.setItem('sptweak_later', String(Date.now() + 864e5)); } catch {}
+      banner.remove();
+      banner = null;
+    };
+    banner.append(text, get, later);
+    document.body.append(banner);
+  }
+
+  async function checkUpdate() {
+    if (banner || Date.now() < +(localStorage.getItem('sptweak_later') || 0)) return;
+    try {
+      const tag = (await (await fetch(COMPANION + '/version', { method: 'POST' })).text()).trim();
+      if (/^v?\d+(\.\d+)*$/i.test(tag) && newer(tag, VERSION)) showUpdate(tag);
+    } catch {}
+  }
+  setTimeout(checkUpdate, 8000);
+  setInterval(checkUpdate, 10 * 60 * 1000);
 
   patchNet();
   updateMenu();

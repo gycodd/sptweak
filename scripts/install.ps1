@@ -112,33 +112,56 @@ Copy-Item $newSpa $xpuiPath -Force
 Remove-Item $newSpa -Force -ErrorAction SilentlyContinue
 Write-Host "[+] xpui.spa patched"
 
-# Patch hosts for adblock
+# ---------- Patch hosts for adblock (ALWAYS replace block to pick up new domains) ----------
 $hostsPath = "$env:WINDIR\System32\drivers\etc\hosts"
 $start = "# sptweak adblock start"
 $end   = "# sptweak adblock end"
+$domains = @(
+    'adeventtracker.spotify.com',
+    'ads-fa.spotify.com',
+    'ads-akp.spotify.com',
+    'ads.spotify.com',
+    'audio-ak-ad.spotify.com',
+    'pixel.spotify.com',
+    'analytics.spotify.com',
+    'crashdump.spotify.com',
+    'sentry.io',
+    'pubads.g.doubleclick.net',
+    'securepubads.g.doubleclick.net',
+    'googleads.g.doubleclick.net',
+    'adclick.g.doubleclick.net',
+    'static.doubleclick.net',
+    'adservice.google.com',
+    'doubleclick.net',
+    'pagead2.googlesyndication.com',
+    'tpc.googlesyndication.com',
+    'googlesyndication.com',
+    'googletagservices.com',
+    'pubmatic.com',
+    'serving-sys.com',
+    'moatads.com',
+    'scorecardresearch.com',
+    'adnxs.com',
+    'ib.adnxs.com',
+    'gae2.adnxs.com',
+    'qualtrics.com'
+)
+$blockLines = @($start)
+foreach ($d in $domains) { $blockLines += "0.0.0.0 $d" }
+$blockLines += $end
+$block = ($blockLines -join "`r`n")
+
 try {
     $h = Get-Content $hostsPath -Raw -ErrorAction Stop
-    if ($h -notmatch [regex]::Escape($start)) {
-        $block = @"
-
-$start
-0.0.0.0 adeventtracker.spotify.com
-0.0.0.0 ads-fa.spotify.com
-0.0.0.0 pixel.spotify.com
-0.0.0.0 analytics.spotify.com
-0.0.0.0 crashdump.spotify.com
-0.0.0.0 sentry.io
-0.0.0.0 pubads.g.doubleclick.net
-0.0.0.0 securepubads.g.doubleclick.net
-0.0.0.0 adservice.google.com
-0.0.0.0 doubleclick.net
-$end
-"@
-        Add-Content -Path $hostsPath -Value $block -Encoding UTF8
-        Write-Host "[+] hosts patched"
-    } else {
-        Write-Host "[*] hosts already patched"
-    }
+    # Remove old block if present
+    $pattern = "(?s)" + [regex]::Escape($start) + ".*?" + [regex]::Escape($end) + "\r?\n?"
+    $h = [regex]::Replace($h, $pattern, "")
+    $h = $h.TrimEnd()
+    if ($h) { $h = $h + "`r`n`r`n" + $block + "`r`n" } else { $h = $block + "`r`n" }
+    [System.IO.File]::WriteAllText($hostsPath, $h, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "[+] hosts patched (block updated)"
+    # Flush DNS cache so new rules take effect immediately
+    try { & "$env:WINDIR\System32\ipconfig.exe" /flushdns | Out-Null } catch {}
 } catch {
     Write-Host "[!] hosts not modified (run as administrator if needed): $($_.Exception.Message)"
 }
@@ -169,7 +192,6 @@ $updated = 0
 foreach ($sc in $shortcutCandidates) {
     if (-not (Test-Path $sc)) { continue }
 
-    # Back up the original shortcut once, then point it at this folder
     $existing = $shell.CreateShortcut($sc)
     $bak = "$sc.sptweak_bak"
     if ($existing.Arguments -notlike "*sptweak-launch.vbs*" -and -not (Test-Path $bak)) {
@@ -212,3 +234,17 @@ if (Test-Path $old) {
 Write-Host ""
 Write-Host "=== DONE. Standard Spotify shortcuts now launch through sptweak ==="
 Write-Host "    Start Spotify from the Desktop or Start Menu as usual."
+
+Write-Host ""
+$answer = Read-Host "Open Spotify now? [Y/n]"
+# \u043d is the Russian letter for "no"
+if ($answer -notmatch '^\s*[n\u043d]') {
+    # explorer.exe starts Spotify without administrator rights
+    # Call wscript.exe directly: .vbs files may be associated with an editor
+    $lnk = Join-Path $env:TEMP "sptweak-start.lnk"
+    $start = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+    $start.TargetPath = Join-Path $env:SystemRoot "System32\wscript.exe"
+    $start.Arguments = "`"$vbs`""
+    $start.Save()
+    Start-Process explorer.exe -ArgumentList "`"$lnk`""
+}
